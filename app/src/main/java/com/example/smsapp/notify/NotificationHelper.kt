@@ -169,6 +169,7 @@ object NotificationHelper {
             .build()
 
     const val WAKE_SCREEN_KEY = "wake_screen"
+    const val POPUP_BUTTONS_KEY = "popup_buttons"
 
     /** Turns the screen on for a few seconds if it is off; it then goes back to sleep after the normal screen timeout. */
     private fun wakeScreen(context: Context) {
@@ -246,6 +247,18 @@ object NotificationHelper {
                     .setContentIntent(openApp(app, id, address))
                     .addAction(replyAction)
                     .addAction(readAction)
+                // The pop-up banner gets its own layout with the buttons showing straight away. Some phones only reveal action buttons
+                // after the banner is pulled down; this does not depend on that. Switch: Settings > "Buttons in pop-up banner".
+                // Reply here opens the chat (the shade keeps the inline reply box); Mark as read works in place.
+                if (prefs.getBoolean(POPUP_BUTTONS_KEY, true)) {
+                    val popup = android.widget.RemoteViews(app.packageName, com.example.smsapp.R.layout.notification_heads_up).apply {
+                        setTextViewText(com.example.smsapp.R.id.hu_title, displayName)
+                        setTextViewText(com.example.smsapp.R.id.hu_text, if (privacy == "sender") "New message" else body)
+                        setOnClickPendingIntent(com.example.smsapp.R.id.hu_reply, openApp(app, id, address))
+                        setOnClickPendingIntent(com.example.smsapp.R.id.hu_read, readPending)
+                    }
+                    builder.setCustomHeadsUpContentView(popup)
+                }
                 if (showOnLockScreen) builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 else builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(genericVersion(app, channel, "New message"))
             }

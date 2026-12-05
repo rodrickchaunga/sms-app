@@ -90,10 +90,10 @@ fun ScheduledMessagesDialog(repo: SmsRepository, onDismiss: () -> Unit) {
                             if (item.status != "sending") {
                                 IconButton(onClick = { menuFor = item.id }) { Icon(Icons.Default.MoreVert, contentDescription = "Actions") }
                                 DropdownMenu(expanded = menuFor == item.id, onDismissRequest = { menuFor = null }) {
-                                    if (item.status == "failed") DropdownMenuItem(text = { Text("Retry now") }, onClick = { menuFor = null; act { Scheduler.retryNow(context, item.id) } })
-                                    if (item.status != "sent") DropdownMenuItem(text = { Text(if (item.status == "pending") "Edit / reschedule" else "Edit and reschedule") }, onClick = { menuFor = null; editing = item })
-                                    if (item.status == "pending" || item.status == "failed") DropdownMenuItem(text = { Text("Cancel sending") }, onClick = { menuFor = null; act { Scheduler.cancel(context, item.id) } })
-                                    if (item.status != "pending") DropdownMenuItem(text = { Text("Remove from list") }, onClick = { menuFor = null; act { Scheduler.delete(context, item.id) } })
+                                    if (item.status == "failed") DropdownMenuItem(text = { MenuText("Retry now") }, onClick = { menuFor = null; act { Scheduler.retryNow(context, item.id) } })
+                                    if (item.status != "sent") DropdownMenuItem(text = { MenuText(if (item.status == "pending") "Edit / reschedule" else "Edit and reschedule") }, onClick = { menuFor = null; editing = item })
+                                    if (item.status == "pending" || item.status == "failed") DropdownMenuItem(text = { MenuText("Cancel sending") }, onClick = { menuFor = null; act { Scheduler.cancel(context, item.id) } })
+                                    if (item.status != "pending") DropdownMenuItem(text = { MenuText("Remove from list") }, onClick = { menuFor = null; act { Scheduler.delete(context, item.id) } })
                                 }
                             }
                         }

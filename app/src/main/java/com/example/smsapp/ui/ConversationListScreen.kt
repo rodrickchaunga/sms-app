@@ -165,12 +165,12 @@ fun ConversationListScreen(
                         Box {
                             IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More options") }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(text = { Text("Mark all as read") }, onClick = { menuOpen = false; scope.launch { runCatching { repo.markAllRead() } } })
-                                DropdownMenuItem(text = { Text("Archived") }, onClick = { menuOpen = false; onArchived() })
-                                DropdownMenuItem(text = { Text("Bin") }, onClick = { menuOpen = false; onBin() })
-                                DropdownMenuItem(text = { Text("Spam and blocked") }, onClick = { menuOpen = false; onSpam() })
-                                DropdownMenuItem(text = { Text("Personalize") }, onClick = { menuOpen = false; onPersonalize() })
-                                DropdownMenuItem(text = { Text("Settings") }, onClick = { menuOpen = false; onSettings() })
+                                DropdownMenuItem(text = { MenuText("Mark all as read") }, onClick = { menuOpen = false; scope.launch { runCatching { repo.markAllRead() } } })
+                                DropdownMenuItem(text = { MenuText("Archived") }, onClick = { menuOpen = false; onArchived() })
+                                DropdownMenuItem(text = { MenuText("Bin") }, onClick = { menuOpen = false; onBin() })
+                                DropdownMenuItem(text = { MenuText("Spam and blocked") }, onClick = { menuOpen = false; onSpam() })
+                                DropdownMenuItem(text = { MenuText("Personalize") }, onClick = { menuOpen = false; onPersonalize() })
+                                DropdownMenuItem(text = { MenuText("Settings") }, onClick = { menuOpen = false; onSettings() })
                             }
                         }
                     }

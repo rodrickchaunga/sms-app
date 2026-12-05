@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.lifecycle.Lifecycle
@@ -120,9 +121,9 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
     var searchQuery by remember { mutableStateOf("") }
     var matchPos by remember { mutableStateOf(0) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var forwardNumber by remember { mutableStateOf("") }
-    var lastSelectedMessageId by remember { mutableStateOf<Long?>(null) }
-    var showForwardDialog by remember { mutableStateOf(false) }
+    // Forward: the message ids to send, and whether the contact picker (same as New message) is open.
+    var forwardIds by remember { mutableStateOf(listOf<Long>()) }
+    var showForwardPicker by remember { mutableStateOf(false) }
     var showDetails by remember { mutableStateOf(false) }
     // Tap a message to reveal its time and status; long-press for its info; "Select" in the info dialog starts bulk selection.
     var revealed by remember { mutableStateOf(setOf<Long>()) }
@@ -344,7 +345,28 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
         if (newest != null && (newest.outgoing || listState.firstVisibleItemIndex <= 2)) listState.scrollToItem(0)
     }
     val detailsFor = infoMessage?.let { shown -> msgs.firstOrNull { it.id == shown.id } ?: shown }
-    if (detailsFor != null) {
+    // Forwarding: pick who to send to (contacts with search, or type a number), exactly like New message.
+    // One message goes as it is. Several go as one text, each line tagged with who wrote it: the saved name (or number) / Me.
+    fun forwardTo(target: String) {
+        val chosen = msgs.filter { it.id in forwardIds }.sortedBy { it.timestamp }
+        showForwardPicker = false
+        selectedIds = emptySet()
+        if (target.isBlank() || chosen.isEmpty()) return
+        scope.launch {
+            runCatching {
+                if (chosen.size == 1) repo.forwardMessage(chosen.first().id, target.trim(), deliveryReports)
+                else repo.forwardLines(target.trim(), chosen.map { (if (it.outgoing) "Me" else headerName) + ": " + it.body }, deliveryReports)
+            }.onFailure { sendError = it.message ?: "Could not forward message" }
+        }
+    }
+    BackHandler(enabled = showForwardPicker) { showForwardPicker = false }
+    if (showForwardPicker) {
+        NewConversationScreen(
+            title = if (forwardIds.size > 1) "Forward ${forwardIds.size} messages to" else "Forward to",
+            onBack = { showForwardPicker = false },
+            onChoose = ::forwardTo
+        )
+    } else if (detailsFor != null) {
         val shownSim = sims.firstOrNull { sim -> sim.subscriptionId == detailsFor.subscriptionId }?.let { sim -> sim.carrier.ifBlank { sim.name } }
         MessageDetailsScreen(
             message = detailsFor, address = address, simLabel = shownSim,
@@ -356,7 +378,7 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
                 context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("SMS message", detailsFor.body))
                 infoMessage = null
             },
-            onForward = { lastSelectedMessageId = detailsFor.id; forwardNumber = ""; showForwardDialog = true; infoMessage = null },
+            onForward = { forwardIds = listOf(detailsFor.id); showForwardPicker = true; infoMessage = null },
             onStar = { scope.launch { repo.star(detailsFor.id, !detailsFor.isStarred) } },
             onDelete = { scope.launch { repo.deleteMessage(detailsFor.id) }; infoMessage = null }
         )
@@ -413,6 +435,7 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
                                 context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("SMS messages", text))
                                 selectedIds = emptySet()
                             }) { Icon(Icons.Default.ContentCopy, "Copy") }
+                            IconButton(onClick = { forwardIds = msgs.filter { it.id in selectedIds }.sortedBy { it.timestamp }.map { it.id }; showForwardPicker = true }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward") }
                             IconButton(onClick = { selectedIds = msgs.map { it.id }.toSet() }) { Icon(Icons.Default.SelectAll, "Select all") }
                             IconButton(onClick = { showDeleteSelected = true }) { Icon(Icons.Default.Delete, "Delete") }
                         }
@@ -435,20 +458,20 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
                             if (canCall) IconButton(onClick = ::callNumber) { Icon(Icons.Default.Call, contentDescription = "Call") }
                             IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Conversation options") }
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                DropdownMenuItem(text = { Text("Search") }, onClick = { menuExpanded = false; searching = true })
-                                DropdownMenuItem(text = { Text("Contact details") }, onClick = { menuExpanded = false; showDetails = true })
-                                DropdownMenuItem(text = { Text("Notification settings") }, onClick = { menuExpanded = false; showNotificationSettings = true })
+                                DropdownMenuItem(text = { MenuText("Search") }, onClick = { menuExpanded = false; searching = true })
+                                DropdownMenuItem(text = { MenuText("Contact details") }, onClick = { menuExpanded = false; showDetails = true })
+                                DropdownMenuItem(text = { MenuText("Notification settings") }, onClick = { menuExpanded = false; showNotificationSettings = true })
                                 if (!privateMode) DropdownMenuItem(
-                                    text = { Text(if (convPrefs?.isPinned == true) "Unpin conversation" else "Pin conversation") },
+                                    text = { MenuText(if (convPrefs?.isPinned == true) "Unpin conversation" else "Pin conversation") },
                                     onClick = {
                                         menuExpanded = false
                                         scope.launch { repo.setPinned(address, convPrefs?.isPinned != true); convPrefs = repo.conversationPrefs(address) }
                                     }
                                 )
-                                DropdownMenuItem(text = { Text("Block number") }, onClick = { menuExpanded = false; onBlock() })
-                                DropdownMenuItem(text = { Text("Archive conversation") }, onClick = { menuExpanded = false; onArchive() })
-                                if (privateMode) DropdownMenuItem(text = { Text("Remove private lock") }, onClick = { menuExpanded = false; onUnvault() })
-                                DropdownMenuItem(text = { Text("Delete conversation") }, onClick = { menuExpanded = false; showDeleteConfirm = true })
+                                DropdownMenuItem(text = { MenuText("Block number") }, onClick = { menuExpanded = false; onBlock() })
+                                DropdownMenuItem(text = { MenuText("Archive conversation") }, onClick = { menuExpanded = false; onArchive() })
+                                if (privateMode) DropdownMenuItem(text = { MenuText("Remove private lock") }, onClick = { menuExpanded = false; onUnvault() })
+                                DropdownMenuItem(text = { MenuText("Delete conversation") }, onClick = { menuExpanded = false; showDeleteConfirm = true })
                             }
                         }
                     )
@@ -736,7 +759,7 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
             canRetry = live.outgoing && live.status.startsWith("failed"),
             onDismiss = { menuMessage = null },
             onRetry = { retry(live.id); menuMessage = null },
-            onForward = { lastSelectedMessageId = live.id; forwardNumber = ""; showForwardDialog = true; menuMessage = null },
+            onForward = { forwardIds = listOf(live.id); showForwardPicker = true; menuMessage = null },
             onCopy = {
                 context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("SMS message", live.body))
                 menuMessage = null
@@ -790,21 +813,6 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
             scope.launch { ids.forEach { runCatching { repo.deleteMessage(it) } } }
         }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { showDeleteSelected = false }) { Text("Cancel") } }
-    )
-    if (showForwardDialog) AlertDialog(
-        onDismissRequest = { showForwardDialog = false },
-        title = { Text("Forward message") },
-        text = { OutlinedTextField(value = forwardNumber, onValueChange = { forwardNumber = it }, label = { Text("Recipient number") }) },
-        confirmButton = { TextButton(onClick = {
-            val target = forwardNumber.trim()
-            val idToForward = lastSelectedMessageId
-            if (target.isNotBlank() && idToForward != null) scope.launch {
-                runCatching { repo.forwardMessage(idToForward, target, deliveryReports) }
-                    .onFailure { sendError = it.message ?: "Could not forward message" }
-            }
-            showForwardDialog = false
-        }) { Text("Send") } },
-        dismissButton = { TextButton(onClick = { showForwardDialog = false }) { Text("Cancel") } }
     )
     if (showDeleteConfirm) AlertDialog(
         onDismissRequest = { showDeleteConfirm = false },

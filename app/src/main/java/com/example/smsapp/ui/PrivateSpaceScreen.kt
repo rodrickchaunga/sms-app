@@ -135,7 +135,7 @@ fun PrivateSpaceScreen(repo: SmsRepository, security: VaultSecurity, onOpen: (St
                         actions = {
                             IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, "More") }
                             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                                DropdownMenuItem(text = { Text("Private settings") }, onClick = { menuExpanded = false; showSettings = true })
+                                DropdownMenuItem(text = { MenuText("Private settings") }, onClick = { menuExpanded = false; showSettings = true })
                             }
                         }
                     )

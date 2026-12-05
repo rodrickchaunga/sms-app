@@ -58,6 +58,9 @@ interface MessageDao {
     fun privateConversations(): Flow<List<ConversationPreview>>
     @Query("SELECT DISTINCT address FROM messages WHERE deletedAt IS NULL") suspend fun allAddresses(): List<String>
     @Query("SELECT address FROM vaulted_numbers") suspend fun vaultedNumberAddresses(): List<String>
+    /** Addresses of ordinary conversations, oldest conversation first (used to match 099... with +265... for the same person). */
+    @Query("SELECT address FROM messages WHERE isVaulted = 0 AND deletedAt IS NULL GROUP BY address ORDER BY MIN(timestamp)")
+    suspend fun conversationAddresses(): List<String>
     @Query("SELECT DISTINCT address FROM messages WHERE isVaulted = 1") suspend fun vaultedMessageAddresses(): List<String>
     @Query("UPDATE messages SET address = :to WHERE address = :from AND isVaulted = 1") suspend fun reassignVaultedAddress(from: String, to: String): Int
     @Query("SELECT COUNT(*) FROM messages WHERE address = :address AND isVaulted = :vaulted AND deletedAt IS NULL") suspend fun messageCountFor(address: String, vaulted: Boolean): Int

@@ -76,7 +76,7 @@ fun BinScreen(repo: SmsRepository, onBack: () -> Unit) {
                         if (items.isNotEmpty()) Box {
                             IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More options") }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(text = { Text("Empty bin") }, onClick = { menuOpen = false; confirmEmpty = true })
+                                DropdownMenuItem(text = { MenuText("Empty bin") }, onClick = { menuOpen = false; confirmEmpty = true })
                             }
                         }
                     }

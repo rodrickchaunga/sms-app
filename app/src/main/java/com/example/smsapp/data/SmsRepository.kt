@@ -19,6 +19,7 @@ import com.example.smsapp.notify.NotificationHelper
 data class IngestResult(val id: Long, val vaulted: Boolean, val blocked: Boolean, val address: String)
 
 private const val IMPORT_BATCH = 500
+private const val FORWARD_CHUNK = 450
 
 const val BIN_RETENTION_MILLIS = 30L * 24 * 60 * 60 * 1000
 
@@ -50,6 +51,27 @@ class SmsRepository(private val context: Context, private val dao: MessageDao) {
     private suspend fun matchingAddress(address: String, candidates: List<String>): String? =
         candidates.firstOrNull { candidate -> candidate == address || runCatching { PhoneNumberUtils.compare(candidate, address) }.getOrDefault(false) }
 
+    /**
+     * The last 9 digits of a phone number, so 0991234567 and +265991234567 get the same key. Null for names ("Airtel") and short
+     * codes, which only ever match themselves.
+     */
+    private fun phoneKey(address: String): String? {
+        if (address.any { it.isLetter() }) return null
+        val digits = address.filter { it.isDigit() }
+        return if (digits.length >= 9) digits.takeLast(9) else null
+    }
+
+    /**
+     * The conversation a number belongs to. If you texted 0991234567 and the reply arrives from +265991234567 (or the other way
+     * round) it is the same person, so it joins the existing conversation instead of starting a new one. Otherwise the number as given.
+     */
+    private suspend fun threadAddress(address: String): String {
+        val key = phoneKey(address) ?: return address
+        val existing = dao.conversationAddresses()
+        if (address in existing) return address
+        return existing.firstOrNull { phoneKey(it) == key } ?: address
+    }
+
     suspend fun isVaulted(address: String): Boolean = withContext(Dispatchers.IO) {
         dao.isVaultedExact(address) || matchingAddress(address, dao.vaultedAddresses()) != null
     }
@@ -78,7 +100,8 @@ class SmsRepository(private val context: Context, private val dao: MessageDao) {
             check(dao.resetForRetry(retryId, now) == 1) { "This message can no longer be retried" }
             localId = retryId
         } else {
-            localId = dao.insert(MessageEntity(address = address, body = storedBody, timestamp = now, outgoing = true, isVaulted = vaulted, status = "sending", subscriptionId = sub))
+            val thread = if (vaulted) vaultedThreadAddress(address) else threadAddress(address)
+            localId = dao.insert(MessageEntity(address = thread, body = storedBody, timestamp = now, outgoing = true, isVaulted = vaulted, status = "sending", subscriptionId = sub))
         }
         val parts = mgr.divideMessage(body)
         // One unique PendingIntent per message part (the data URI differs), so extras can never be swapped between messages.
@@ -120,11 +143,11 @@ class SmsRepository(private val context: Context, private val dao: MessageDao) {
         if (providerId != null && dao.byProviderId(providerId) != null) return@withContext null
         val vaulted = isVaulted(address)
         // A private number saved as 099... / 088... keeps its thread when the carrier delivers it as +265..., so the message shows in that chat.
-        val thread = if (vaulted) vaultedThreadAddress(address) else address
+        val thread = if (vaulted) vaultedThreadAddress(address) else threadAddress(address)
         val blocked = isBlocked(address)
         // Vault bodies are AES-GCM with a random IV, so ciphertext never matches; compare decrypted text instead.
         val duplicate = if (vaulted) dao.messagesAt(thread, ts, false).any { runCatching { VaultCrypto.decrypt(it.body) }.getOrNull() == body }
-            else dao.duplicateMessage(address, body, ts, false)
+            else dao.duplicateMessage(thread, body, ts, false)
         if (duplicate) return@withContext null
         val storedBody = if (vaulted) VaultCrypto.encrypt(body) else body
         val id = dao.insert(MessageEntity(address = thread, body = storedBody, timestamp = ts, outgoing = false, isVaulted = vaulted, isSpam = blocked, providerId = if (vaulted || blocked) null else providerId, status = "received", isRead = blocked, receivedAt = System.currentTimeMillis(), subscriptionId = subscriptionId))
@@ -372,6 +395,24 @@ class SmsRepository(private val context: Context, private val dao: MessageDao) {
         val body = if (row.isVaulted) VaultCrypto.decrypt(row.body) else row.body
         send(recipient, body, deliveryReports)
     }
+    /**
+     * Forward several messages as one text, one line per message (the caller adds who wrote it). Long lists are split into
+     * a few texts at line breaks, so one huge multi-part SMS is never needed.
+     */
+    suspend fun forwardLines(recipient: String, lines: List<String>, deliveryReports: Boolean = false) {
+        val texts = ArrayList<String>()
+        val current = StringBuilder()
+        for (line in lines) {
+            if (current.isNotEmpty() && current.length + 1 + line.length > FORWARD_CHUNK) { texts += current.toString(); current.clear() }
+            if (current.isNotEmpty()) current.append('\n')
+            current.append(line)
+        }
+        if (current.isNotEmpty()) texts += current.toString()
+        texts.forEachIndexed { index, text ->
+            if (index > 0) kotlinx.coroutines.delay(400) // keeps the parts in order
+            send(recipient, text, deliveryReports)
+        }
+    }
     suspend fun star(id: Long, value: Boolean) = dao.setStarred(id, value)
     suspend fun archive(address: String, value: Boolean) = dao.setArchived(address, value)
     suspend fun block(address: String, value: Boolean) = dao.setSpam(address, value)
@@ -408,6 +449,11 @@ class SmsRepository(private val context: Context, private val dao: MessageDao) {
         try {
             val knownProviderIds = HashSet<Long>(dao.allProviderIds())
             val knownKeys = HashSet<String>().apply { dao.messageKeys().forEach { add(importKey(it.address, it.timestamp, it.outgoing, it.body)) } }
+            // 0991... and +265991... are the same person: both go to the conversation that already exists (oldest first), else the first one seen.
+            val existingThreads = dao.conversationAddresses()
+            val threadByKey = HashMap<String, String>().apply { existingThreads.forEach { a -> phoneKey(a)?.let { putIfAbsent(it, a) } } }
+            val existingSet = existingThreads.toHashSet()
+            fun threadFor(a: String): String = if (a in existingSet) a else phoneKey(a)?.let { threadByKey.getOrPut(it) { a } } ?: a
             // Per-number answers, so the (comparatively slow) vault/blocked checks run once per number and not once per message.
             val vaultedCache = HashMap<String, Boolean>()
             val blockedCache = HashMap<String, Boolean>()
@@ -439,9 +485,10 @@ class SmsRepository(private val context: Context, private val dao: MessageDao) {
                             val timestamp = c.getLong(dateCol)
                             val type = c.getInt(typeCol)
                             val outgoing = type == Telephony.Sms.MESSAGE_TYPE_SENT || type == Telephony.Sms.MESSAGE_TYPE_OUTBOX
-                            if (knownKeys.add(importKey(address, timestamp, outgoing, body))) {
+                            val thread = threadFor(address)
+                            if (knownKeys.add(importKey(thread, timestamp, outgoing, body))) {
                                 val blocked = blockedCache.getOrPut(address) { isBlocked(address) }
-                                batch.add(MessageEntity(address = address, body = body, timestamp = timestamp, outgoing = outgoing, isSpam = blocked, providerId = if (blocked) null else id, status = "synced", isRead = outgoing || blocked || c.getInt(readCol) == 1))
+                                batch.add(MessageEntity(address = thread, body = body, timestamp = timestamp, outgoing = outgoing, isSpam = blocked, providerId = if (blocked) null else id, status = "synced", isRead = outgoing || blocked || c.getInt(readCol) == 1))
                                 if (batch.size >= IMPORT_BATCH) { showProgress = true; flush() }
                             }
                         }

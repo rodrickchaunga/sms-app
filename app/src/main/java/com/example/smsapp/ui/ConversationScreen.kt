@@ -606,16 +606,18 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
             var chatZoom by remember { mutableStateOf(pinchPrefs.getFloat("chat_zoom", 1f).coerceIn(0.8f, 2f)) }
             val baseDensity = androidx.compose.ui.platform.LocalDensity.current
             Box(Modifier.weight(1f).fillMaxWidth().roundedTop().background(chatBackgroundColor(look)).then(if (pinchEnabled) Modifier.pointerInput(Unit) {
-                androidx.compose.foundation.gestures.awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                        if (event.changes.count { it.pressed } >= 2) {
-                            val z = event.calculateZoom()
-                            if (z != 1f) chatZoom = (chatZoom * z).coerceIn(0.8f, 2f)
-                            event.changes.forEach { it.consume() }
-                        }
-                    } while (event.changes.any { it.pressed })
+                while (true) {
+                    awaitPointerEventScope {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } >= 2) {
+                                val z = event.calculateZoom()
+                                if (z != 1f) chatZoom = (chatZoom * z).coerceIn(0.8f, 2f)
+                                event.changes.forEach { it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
                     pinchPrefs.edit().putFloat("chat_zoom", chatZoom).apply()
                 }
             } else Modifier)) {

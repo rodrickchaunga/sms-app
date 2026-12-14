@@ -862,12 +862,40 @@ internal fun statusLabel(status: String): String = when {
     else -> status.replaceFirstChar { it.uppercase() }
 }
 
-/** A short "sent" blip when the send button is pressed. Uses the notification volume, so silent mode stays silent. */
+/** A soft, slightly deep "bloop" (pitch glides down) made in code, so no sound file is needed. */
+private val sendBlip: ShortArray by lazy {
+    val rate = 22050
+    val n = (rate * 0.26).toInt()
+    val out = ShortArray(n)
+    var phase = 0.0
+    for (i in 0 until n) {
+        val t = i / rate.toDouble()
+        val freq = 170.0 + 230.0 * Math.exp(-t / 0.045) // starts ~400 Hz, settles ~170 Hz
+        phase += 2 * Math.PI * freq / rate
+        val env = Math.min(1.0, t / 0.008) * Math.exp(-t / 0.085)
+        val wave = Math.sin(phase) + 0.45 * Math.sin(2 * phase) // the 2nd harmonic keeps the bass audible on phone speakers
+        out[i] = (wave / 1.45 * env * 0.95 * Short.MAX_VALUE).toInt().toShort()
+    }
+    out
+}
+
+/** Plays the send sound on the notification volume, so silent mode stays silent. */
 private fun playSendSound() {
     runCatching {
-        val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 70)
-        tone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 150)
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ tone.release() }, 400)
+        val data = sendBlip
+        val track = android.media.AudioTrack.Builder()
+            .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setAudioFormat(android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setSampleRate(22050).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(data.size * 2)
+            .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+            .build()
+        track.write(data, 0, data.size)
+        track.setNotificationMarkerPosition(data.size)
+        track.setPlaybackPositionUpdateListener(object : android.media.AudioTrack.OnPlaybackPositionUpdateListener {
+            override fun onMarkerReached(t: android.media.AudioTrack?) { t?.release() }
+            override fun onPeriodicNotification(t: android.media.AudioTrack?) {}
+        })
+        track.play()
     }
 }
 

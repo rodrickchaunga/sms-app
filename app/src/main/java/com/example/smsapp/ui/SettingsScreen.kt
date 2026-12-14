@@ -43,6 +43,8 @@ fun SettingsScreen(repo: SmsRepository, onOpenConversation: (String) -> Unit, on
     val prefs = remember { context.getSharedPreferences("sms_settings", Context.MODE_PRIVATE) }
     var deliveryReports by remember { mutableStateOf(prefs.getBoolean("delivery_reports", false)) }
     var lockPreviews by remember { mutableStateOf(prefs.getBoolean("lock_screen_previews", false)) }
+    var sendSound by remember { mutableStateOf(prefs.getBoolean("send_sound", true)) }
+    var pinchZoom by remember { mutableStateOf(prefs.getBoolean("pinch_zoom", true)) }
     var wakeScreen by remember { mutableStateOf(prefs.getBoolean(com.example.smsapp.notify.NotificationHelper.WAKE_SCREEN_KEY, false)) }
     var popupButtons by remember { mutableStateOf(prefs.getBoolean(com.example.smsapp.notify.NotificationHelper.POPUP_BUTTONS_KEY, true)) }
     var notificationsAllowed by remember { mutableStateOf(com.example.smsapp.notify.NotificationHelper.canNotify(context)) }
@@ -131,6 +133,8 @@ fun SettingsScreen(repo: SmsRepository, onOpenConversation: (String) -> Unit, on
                     }) { Text(if (notificationsAllowed) "Channels" else "Allow") }
                 })
                 ListItem(colors = tc, headlineContent = { Text("Show previews on lock screen") }, supportingContent = { Text("Show message text in notifications on the lock screen") }, trailingContent = { Switch(lockPreviews, { lockPreviews = it; prefs.edit().putBoolean("lock_screen_previews", it).apply() }) })
+                ListItem(colors = tc, headlineContent = { Text("Pinch to zoom in conversations") }, supportingContent = { Text("Use two fingers to make text bigger or smaller inside a chat") }, trailingContent = { Switch(pinchZoom, { pinchZoom = it; prefs.edit().putBoolean("pinch_zoom", it).apply() }) })
+                ListItem(colors = tc, headlineContent = { Text("Sound when sending") }, supportingContent = { Text("Play a short sound when you press send") }, trailingContent = { Switch(sendSound, { sendSound = it; prefs.edit().putBoolean("send_sound", it).apply() }) })
                 ListItem(colors = tc, headlineContent = { Text("Wake screen for new messages") }, supportingContent = { Text("Turn the screen on when a message arrives while it is off") }, trailingContent = { Switch(wakeScreen, { wakeScreen = it; prefs.edit().putBoolean(com.example.smsapp.notify.NotificationHelper.WAKE_SCREEN_KEY, it).apply() }) })
                 ListItem(colors = tc, headlineContent = { Text("Buttons in pop-up banner") }, supportingContent = { Text("Show Reply and Mark as read on the pop-up when a message arrives") }, trailingContent = { Switch(popupButtons, { popupButtons = it; prefs.edit().putBoolean(com.example.smsapp.notify.NotificationHelper.POPUP_BUTTONS_KEY, it).apply() }) })
                 ListItem(colors = tc, headlineContent = { Text("Notification sound and vibration") }, supportingContent = { Text("Applies to all conversations without their own setting") })

@@ -58,7 +58,8 @@ fun BinScreen(repo: SmsRepository, onBack: () -> Unit) {
                     title = { Text("${selected.size} selected") },
                     navigationIcon = { IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Default.Close, "Clear selection") } },
                     actions = {
-                        IconButton(onClick = { selected = items.map { it.address }.toSet() }) { Icon(Icons.Default.SelectAll, "Select all") }
+                        val allSelected = items.isNotEmpty() && selected.size >= items.size
+                    IconButton(onClick = { selected = if (allSelected) emptySet() else items.map { it.address }.toSet() }) { Icon(Icons.Default.SelectAll, if (allSelected) "Unselect all" else "Select all") }
                         IconButton(onClick = {
                             val targets = selected
                             selected = emptySet()

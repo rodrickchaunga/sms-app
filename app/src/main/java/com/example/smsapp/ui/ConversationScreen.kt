@@ -23,6 +23,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -106,6 +108,7 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
     val deliveryReports = remember { contextPrefs(context).getBoolean("delivery_reports", false) }
     var sendError by remember { mutableStateOf<String?>(null) }
     // Undo send: the message waits [sendDelaySecs] seconds (Settings) before it really goes, and can be taken back into the box.
+    val sendSound = remember { contextPrefs(context).getBoolean("send_sound", true) }
     val sendDelaySecs = remember { contextPrefs(context).getInt("send_delay_secs", 0) }
     var pendingBody by remember { mutableStateOf<String?>(null) }
     var pendingLeft by remember { mutableIntStateOf(0) }
@@ -292,6 +295,7 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
     fun startSend() {
         val body = draft
         if (body.isBlank()) return
+        if (sendSound) playSendSound()
         // Sending again while an earlier message is still counting down: the earlier one goes now.
         pendingJob?.cancel(); pendingJob = null
         pendingBody?.let { earlier -> pendingBody = null; deliver(earlier) }
@@ -436,7 +440,8 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
                                 selectedIds = emptySet()
                             }) { Icon(Icons.Default.ContentCopy, "Copy") }
                             IconButton(onClick = { forwardIds = msgs.filter { it.id in selectedIds }.sortedBy { it.timestamp }.map { it.id }; showForwardPicker = true }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward") }
-                            IconButton(onClick = { selectedIds = msgs.map { it.id }.toSet() }) { Icon(Icons.Default.SelectAll, "Select all") }
+                            val allMsgsSelected = msgs.isNotEmpty() && selectedIds.size >= msgs.size
+                            IconButton(onClick = { selectedIds = if (allMsgsSelected) emptySet() else msgs.map { it.id }.toSet() }) { Icon(Icons.Default.SelectAll, if (allMsgsSelected) "Unselect all" else "Select all") }
                             IconButton(onClick = { showDeleteSelected = true }) { Icon(Icons.Default.Delete, "Delete") }
                         }
                     )
@@ -595,7 +600,28 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
                 }
             }
             sendError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
-            Box(Modifier.weight(1f).fillMaxWidth().roundedTop().background(chatBackgroundColor(look))) {
+            // Pinch to zoom (optional, Settings): two fingers resize the text in this chat only. One finger still scrolls.
+            val pinchPrefs = contextPrefs(context)
+            val pinchEnabled = remember { pinchPrefs.getBoolean("pinch_zoom", true) }
+            var chatZoom by remember { mutableStateOf(pinchPrefs.getFloat("chat_zoom", 1f).coerceIn(0.8f, 2f)) }
+            val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+            Box(Modifier.weight(1f).fillMaxWidth().roundedTop().background(chatBackgroundColor(look)).then(if (pinchEnabled) Modifier.pointerInput(Unit) {
+                androidx.compose.foundation.gestures.awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } >= 2) {
+                            val z = event.calculateZoom()
+                            if (z != 1f) chatZoom = (chatZoom * z).coerceIn(0.8f, 2f)
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                    pinchPrefs.edit().putFloat("chat_zoom", chatZoom).apply()
+                }
+            } else Modifier)) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(baseDensity.density, baseDensity.fontScale * (if (pinchEnabled) chatZoom else 1f))
+            ) {
             LazyColumn(
                 Modifier.fillMaxSize(),
                 state = listState,
@@ -730,6 +756,7 @@ fun ConversationScreen(repo: SmsRepository, address: String, privateMode: Boolea
                   }
                 }
             }
+            }
             if (loadedMsgs != null && msgs.isEmpty()) Column(
                 Modifier.align(Alignment.TopCenter).padding(top = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -831,6 +858,15 @@ internal fun statusLabel(status: String): String = when {
     status == "failed" -> "Failed"
     status.startsWith("failed") -> "Failed (${status.removePrefix("failed:").trim()})"
     else -> status.replaceFirstChar { it.uppercase() }
+}
+
+/** A short "sent" blip when the send button is pressed. Uses the notification volume, so silent mode stays silent. */
+private fun playSendSound() {
+    runCatching {
+        val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 70)
+        tone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 150)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ tone.release() }, 400)
+    }
 }
 
 private fun contextPrefs(context: android.content.Context) = context.getSharedPreferences("sms_settings", android.content.Context.MODE_PRIVATE)
